@@ -32,9 +32,6 @@ Every scene gets a text block, "Entorno - creditos.txt", with the credit line:
 
 Built from Catastro data. Entorno Lite is not an official Catastro or IGN product. Catastro data is used under the Catastro INSPIRE licence, and IGN data under CC BY 4.0. The add-on doesn't ship or re-host any data: each copy downloads it for its own user.
 
-## Paid edition
-A paid edition with the aerial photo, parcel lines and real-world coordinates is on Superhive.
-
 ## Licence
 GPL-3.0-or-later. You can use your renders commercially. Issues and questions: open an issue here, or write to info@facilo.es.
 
