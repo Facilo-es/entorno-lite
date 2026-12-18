@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+
+id = "entorno_lite"
+version = "1.0.0"
+name = "Entorno Lite"
+tagline = "Catastro buildings and terrain around any site in Spain"
+maintainer = "Facilo <info@facilo.es>"
+type = "add-on"
+website = "https://github.com/Facilo-es/entorno-lite"
+tags = ["Import-Export", "Scene"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Facilo"]
+
+[permissions]
+network = "Downloads buildings and terrain from Catastro and IGN"
+files = "Saves a cache of downloaded data"
