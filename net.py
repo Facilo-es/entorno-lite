@@ -9,7 +9,6 @@ only started from the Build button, with at most one automatic retry after
 import gzip
 import hashlib
 import os
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -17,8 +16,6 @@ import urllib.request
 USER_AGENT = "Entorno/1.0 (+https://facilo.es)"
 CACHE_DAYS = 30
 ALLOWED_HOSTS = ("ovc.catastro.meh.es", "www.cartociudad.es", "servicios.idee.es", "www.ign.es")
-
-_LOCK = threading.Lock()
 
 
 class ServiceError(Exception):
@@ -36,7 +33,7 @@ class Cancelled(Exception):
 class Net:
     def __init__(self, cache_dir=None, cancel=None, opener=None, retry_wait=10.0):
         self.cache_dir = cache_dir
-        self.cancel = cancel  # threading.Event or None
+        self.cancel = cancel  # worker.Flag or None
         self.opener = opener or urllib.request.urlopen
         self.retry_wait = retry_wait
         self.requests = 0
@@ -89,22 +86,21 @@ class Net:
 
     def _fetch(self, url, timeout):
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with _LOCK:
-            self.active += 1
-            self.max_active = max(self.max_active, self.active)
-            self.requests += 1
-            try:
-                with self.opener(req, timeout=timeout) as r:
-                    chunks = []
-                    while True:
-                        self._check_cancel()
-                        b = r.read(65536)
-                        if not b:
-                            break
-                        chunks.append(b)
-                    return b"".join(chunks)
-            finally:
-                self.active -= 1
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        self.requests += 1
+        try:
+            with self.opener(req, timeout=timeout) as r:
+                chunks = []
+                while True:
+                    self._check_cancel()
+                    b = r.read(65536)
+                    if not b:
+                        break
+                    chunks.append(b)
+                return b"".join(chunks)
+        finally:
+            self.active -= 1
 
     def _check_cancel(self):
         if self.cancel is not None and self.cancel.is_set():

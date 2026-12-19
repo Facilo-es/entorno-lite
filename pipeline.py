@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Facilo <info@facilo.es>
 """Find the site and download every layer into plain Python data.
 
-Runs in the worker thread: no bpy here. Each finished layer is kept in the
+Runs in the child process (worker.py): no bpy here. Each finished layer is kept in the
 result even if a later one fails, so the scene can be built from what arrived.
 """
 import time

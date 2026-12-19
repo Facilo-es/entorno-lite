@@ -1,22 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Facilo <info@facilo.es>
-"""Find and Build: a worker thread downloads, a modal timer builds on the main thread."""
+"""Find and Build: a child process downloads, a modal timer builds in Blender."""
 import os
+import pickle
+import shutil
+import subprocess
+import sys
 import tempfile
-import threading
-import traceback
 
 import bpy
 
-from . import i18n, pipeline, scene
+from . import child, i18n, scene, worker
 from .edition import PREFIX
-from .net import Cancelled, Net, ServiceError, clear_cache
+from .net import clear_cache
 
 OP = "entornolite"
 
 # What the panel shows. One import at a time per Blender session.
 STATE = {"site": None, "query": "", "busy": False, "step": "", "message": "", "error": False,
-         "summary": None, "job": None}
+         "summary": None, "task": None}
 
 SIZE_LABEL = {"200": "200 × 200 m", "400": "400 × 400 m", "600": "600 × 600 m", "1000": "1 × 1 km"}
 
@@ -53,38 +55,55 @@ def _redraw():
                 area.tag_redraw()
 
 
-class Job:
-    """Runs in its own thread; touches no bpy data."""
+def make_job(query, site, opts):
+    return worker.Job(query, site, opts, cache_dir())
 
-    def __init__(self, query, site, opts):
-        self.query, self.site, self.opts = query, site, opts
-        self.cancel = threading.Event()
-        self.step = "find"
-        self.data = self.partial_error = self.error = None
-        self.net = None
-        self.done = False
 
-    def _progress(self, key):
-        self.step = key
+class _Unpickler(pickle.Unpickler):
+    """The child names this package child.PACKAGE; map it back."""
 
-    def run(self):
-        self.net = Net(cache_dir(), self.cancel)
+    def find_class(self, module, name):
+        if module == child.PACKAGE or module.startswith(child.PACKAGE + "."):
+            module = __package__ + module[len(child.PACKAGE):]
+        return super().find_class(module, name)
+
+
+class Task:
+    """A Job running in a child Python process, polled from the modal timer."""
+
+    def __init__(self, job):
+        self.job = job
+        self.folder = tempfile.mkdtemp(prefix="entorno-")
+        with open(os.path.join(self.folder, worker.JOB), "wb") as f:
+            pickle.dump({"query": job.query, "site": job.site, "opts": job.opts, "cache": job.cache}, f)
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", child.__file__, self.folder],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def poll(self):
+        """Update job.step; when the child has ended, load its result. Returns job.done."""
+        job = self.job
         try:
-            if self.site is None:
-                self.site = pipeline.find(self.net, self.query)
-            if self.opts is not None:
-                self.data, self.partial_error = pipeline.fetch(self.net, self.site, self.opts, self._progress)
-        except pipeline.FindError as e:
-            self.error = (e.kind, {})
-        except ServiceError as e:
-            self.error = ("busy", {"service": e.service})
-        except Cancelled:
-            self.error = ("cancelled", {})
-        except Exception:
-            traceback.print_exc()
-            self.error = ("busy", {"service": "Catastro / IGN"})
-        finally:
-            self.done = True
+            with open(os.path.join(self.folder, worker.STEP)) as f:
+                job.step = f.read().strip() or job.step
+        except OSError:
+            pass
+        if self.proc.poll() is None:
+            return False
+        try:
+            with open(os.path.join(self.folder, worker.RESULT), "rb") as f:
+                job.load(_Unpickler(f).load())
+        except (OSError, EOFError, pickle.UnpicklingError):
+            job.error = ("cancelled", {}) if job.cancel.is_set() else ("busy", {"service": "Catastro / IGN"})
+        shutil.rmtree(self.folder, ignore_errors=True)
+        job.done = True
+        return True
+
+    def stop(self):
+        self.job.cancel.set()
+        if self.proc.poll() is None:
+            self.proc.terminate()
 
 
 def done_message(summary, opts):
@@ -118,27 +137,27 @@ class _Modal:
         if site is None:
             STATE["site"] = STATE["summary"] = None
         opts = options(context.scene) if self.build else None
-        job = Job(query, site, opts)
-        STATE.update(busy=True, job=job, query=query, step="find" if site is None else "buildings")
+        task = Task(make_job(query, site, opts))
+        STATE.update(busy=True, task=task, query=query, step="find" if site is None else "buildings")
         _say("")
-        threading.Thread(target=job.run, daemon=True).start()
         wm = context.window_manager
         self._timer = wm.event_timer_add(0.2, window=context.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
-        job = STATE["job"]
+        task = STATE["task"]
         if event.type == "ESC":
-            job.cancel.set()
+            task.stop()
         if event.type != "TIMER":
             return {"PASS_THROUGH"}
-        STATE["step"] = job.step
-        context.workspace.status_text_set(i18n.progress(job.step) + " " + i18n.tr("(Esc to cancel)"))
+        done = task.poll()
+        STATE["step"] = task.job.step
+        context.workspace.status_text_set(i18n.progress(task.job.step) + " " + i18n.tr("(Esc to cancel)"))
         _redraw()
-        if not job.done:
+        if not done:
             return {"PASS_THROUGH"}
-        self._finish(context, job)
+        self._finish(context, task.job)
         return {"FINISHED"}
 
     def _finish(self, context, job):
@@ -149,8 +168,8 @@ class _Modal:
 
 
 def apply_result(job):
-    """Main thread: build what arrived and set the panel message. Returns the summary or None."""
-    STATE.update(busy=False, job=None, step="")
+    """In Blender: build what arrived and set the panel message. Returns the summary or None."""
+    STATE.update(busy=False, task=None, step="")
     if job.error:
         kind, kw = job.error
         _say(i18n.message(kind, **kw), kind != "cancelled")
@@ -241,8 +260,8 @@ def register():
 
 
 def unregister():
-    job = STATE.get("job")
-    if job is not None:
-        job.cancel.set()
+    task = STATE.get("task")
+    if task is not None:
+        task.stop()
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)

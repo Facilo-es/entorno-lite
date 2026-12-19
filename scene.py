@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Facilo <info@facilo.es>
-"""Turn the downloaded layers into Blender objects (main thread only).
+"""Turn the downloaded layers into Blender objects (in Blender, after the child process ends).
 
 1 unit = 1 m, +Y north, the site point at 0,0,0 and z = 0 at its terrain height.
 """

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Facilo <info@facilo.es>
 """Streaming parser for Catastro INSPIRE GML (ISO-8859-1).
 
-Returns plain Python lists in lat/lon, so the worker thread can parse while
+Returns plain Python lists in lat/lon, so the child process can parse while
 Blender stays responsive. Elements are cleared as they are read.
 """
 import io
