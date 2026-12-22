@@ -55,6 +55,10 @@ class Grid:
         if nodata is not None:
             self._fill_nodata()
 
+    def values(self):
+        """Arguments that rebuild this grid; empty cells are already filled."""
+        return (self.ncols, self.nrows, self.xll, self.yll, self.dx, self.dy, self.v)
+
     def valid(self):
         return any(z is not None for z in self.v)
 

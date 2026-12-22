@@ -11,7 +11,7 @@ import bpy
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
-from . import geo
+from .download.site_data import geo
 
 TERRAIN_STEP = 5.0
 SINK = 0.5

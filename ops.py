@@ -10,9 +10,10 @@ import tempfile
 
 import bpy
 
-from . import child, i18n, scene, worker
+from . import download, i18n, scene
+from .download.site_data import worker
+from .download.site_data.net import clear_cache
 from .edition import PREFIX
-from .net import clear_cache
 
 OP = "entornolite"
 
@@ -59,15 +60,6 @@ def make_job(query, site, opts):
     return worker.Job(query, site, opts, cache_dir())
 
 
-class _Unpickler(pickle.Unpickler):
-    """The child names this package child.PACKAGE; map it back."""
-
-    def find_class(self, module, name):
-        if module == child.PACKAGE or module.startswith(child.PACKAGE + "."):
-            module = __package__ + module[len(child.PACKAGE):]
-        return super().find_class(module, name)
-
-
 class Task:
     """A Job running in a child Python process, polled from the modal timer."""
 
@@ -77,7 +69,7 @@ class Task:
         with open(os.path.join(self.folder, worker.JOB), "wb") as f:
             pickle.dump({"query": job.query, "site": job.site, "opts": job.opts, "cache": job.cache}, f)
         self.proc = subprocess.Popen(
-            [sys.executable, "-I", child.__file__, self.folder],
+            [sys.executable, *bpy.app.python_args, os.path.dirname(download.__file__), self.folder],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -93,7 +85,7 @@ class Task:
             return False
         try:
             with open(os.path.join(self.folder, worker.RESULT), "rb") as f:
-                job.load(_Unpickler(f).load())
+                job.load(pickle.load(f))
         except (OSError, EOFError, pickle.UnpicklingError):
             job.error = ("cancelled", {}) if job.cancel.is_set() else ("busy", {"service": "Catastro / IGN"})
         shutil.rmtree(self.folder, ignore_errors=True)

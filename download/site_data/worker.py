@@ -2,15 +2,15 @@
 # Copyright (C) 2026 Facilo <info@facilo.es>
 """Find and download in a child Python process; no bpy here.
 
-Blender starts child.py with its own Python, so the interface never waits. The
-child reads job.pickle from a private temp folder, writes the current step to
+Blender runs the download folder with its own Python, so the interface never waits.
+The child reads job.pickle from a private temp folder, writes the current step to
 `step` while it works, and the result to result.pickle. Esc ends the process.
 """
 import os
 import pickle
 import traceback
 
-from . import pipeline
+from . import geo, pipeline
 from .net import Cancelled, Net, ServiceError
 
 JOB, STEP, RESULT = "job.pickle", "step", "result.pickle"
@@ -63,10 +63,15 @@ class Job:
 
     def result(self):
         failed = self.partial_error.service if self.partial_error is not None else None
-        return {"site": self.site, "data": self.data, "failed": failed, "error": self.error}
+        data = self.data
+        if data and data.get("grid") is not None:  # plain values only in the result file
+            data = dict(data, grid=data["grid"].values())
+        return {"site": self.site, "data": data, "failed": failed, "error": self.error}
 
     def load(self, res):
         self.site, self.data, self.error = res["site"], res["data"], res["error"]
+        if self.data and self.data.get("grid") is not None:
+            self.data["grid"] = geo.Grid(*self.data["grid"])
         self.partial_error = ServiceError(res["failed"]) if res["failed"] else None
 
 
